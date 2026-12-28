@@ -45,7 +45,7 @@ Windows 下额外提供**「此电脑」层**：`D:\` 不是 `C:\Users\…` 的�
 
 | 文件 | 作用 |
 | --- | --- |
-| `index.js` | Host 半边：`GET/POST /workspace-picker-path/api/settings` 读写 `{mode, customPath, lastPath}`，经 `connection.requestRejection` 信任栅栏，原子写 JSON。 |
+| `index.js` | Host 半边：`GET/POST /workspace-picker-path/api/settings` 读写 `{mode, customPath, lastPath}`，`GET /workspace-picker-path/api/drives` 列出挂载的盘符（Windows「此电脑」层），跨版本信任栅栏（DSH 0.2.3+ 由 webserver 先行认证并把浏览器 peer 作为 handler 第三参传入，有 peer 即放行；旧宿主在本层调 `requestRejection`；栅栏异常一律 403 fail-closed），原子写 JSON。 |
 | `client.js` | Client 半边：通用设置行（`settings.general.item`，order 18）、−2 级目录流占用方与应用内浏览器、样式与中英文案。 |
 | `cordis.patch.yml` | 把 `workspace-picker-path` 插件行插入 profile。 |
 | `locale/en.json`、`locale/zh.json` | 插件管理器显示用的标题与描述。 |

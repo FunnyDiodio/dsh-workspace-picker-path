@@ -179,6 +179,59 @@ async function writeSettings(ctx, patch) {
   return next;
 }
 
+/**
+ * Trust fence across DSH versions (verified on 0.2.1-rc.2 and 2.0.29).
+ *
+ * DSH 0.2.3+ webServer authenticates every route BEFORE the handler runs
+ * (default auth policy 'required') and hands the admitted browser Peer as the
+ * handler's third argument: a present peer IS the fence verdict, so pass. Do
+ * NOT re-run `connection.admit` from the plugin context — without a declared
+ * `connection.authentication` scope it throws `cannot get property
+ * "connection.authentication" without inject` (upstream issue #1299), which
+ * once turned every plugin route into a blanket rejection.
+ *
+ * Old hosts (0.2.1-rc.x) call the handler with (req, res) only and expose
+ * `connection.requestRejection(req)` returning a status or undefined: that
+ * stays the gate there. A host with neither signal is legacy: the webserver's
+ * own default auth guards the route, so the plugin gate adds nothing.
+ *
+ * Fence errors fail closed (403). Letting a throw escape would reach the
+ * webserver's handler-throw mapping and answer 400 — the original symptom.
+ */
+function trustRejection(connection, req, peer) {
+  if (peer !== undefined) return undefined;
+  try {
+    if (typeof connection.requestRejection === 'function') {
+      return connection.requestRejection(req);
+    }
+    if (typeof connection.admit === 'function') {
+      // Transitional host: has admit but the webserver passed no peer. Only
+      // reachable when the plugin captured an admit-capable connection scope
+      // (see the authentication inject in apply); otherwise this throws and
+      // fails closed below, exactly as upstream prescribes for a bare read.
+      const host = req.headers?.host ?? 'localhost';
+      const scheme = req.socket?.encrypted === true ? 'https' : 'http';
+      let url;
+      try {
+        url = new URL(req.url ?? '/', `${scheme}://${host}`).href;
+      } catch {
+        url = `${scheme}://localhost/`;
+      }
+      const answer = connection.admit({
+        method: req.method ?? 'GET',
+        headers: req.headers,
+        socket: req.socket,
+        url,
+      });
+      if (typeof answer?.rejection === 'number') return answer.rejection;
+      return answer === undefined ? 403 : undefined;
+    }
+  } catch {
+    return 403;
+  }
+  return undefined;
+}
+
 /** Required services; the Loader activates this plugin once all exist. */
 export const inject = ['webServer', 'connection'];
 
@@ -225,7 +278,7 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: DRIVES_ROUTE,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       const send = (status, payload) => {
         const text = JSON.stringify(payload);
         res.writeHead(status, {
@@ -235,7 +288,7 @@ export function apply(ctx) {
         });
         res.end(text);
       };
-      const rejection = ctx.connection.requestRejection(req);
+      const rejection = trustRejection(ctx.connection, req, peer);
       if (rejection !== undefined) {
         res.writeHead(rejection);
         res.end();
@@ -260,7 +313,7 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: ROUTE_PATH,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       const send = (status, payload) => {
         const text = JSON.stringify(payload);
         res.writeHead(status, {
@@ -270,9 +323,10 @@ export function apply(ctx) {
         });
         res.end(text);
       };
-      // Trust fence: loopback socket + same-origin browser markers, exactly
-      // like the shipped workspace routes (connection.requestRejection).
-      const rejection = ctx.connection.requestRejection(req);
+      // Trust fence: on DSH 0.2.3+ the webserver admitted the browser peer
+      // before this handler ran (third argument); on old hosts the loopback +
+      // same-origin gate runs here via requestRejection.
+      const rejection = trustRejection(ctx.connection, req, peer);
       if (rejection !== undefined) {
         res.writeHead(rejection);
         res.end();

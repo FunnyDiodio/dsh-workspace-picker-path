@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-picker-path",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Controls the directory the workspace picker opens at: a fixed custom path (typed, pasted, or chosen visually), or the last directory you successfully picked. Quoted paths and CJK are accepted; a This PC level reaches other drives.",
   "license": "MIT",
   "repository": {
